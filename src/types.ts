@@ -26,6 +26,12 @@ export type SlugifierConfig<Model extends LucidRow, SlugField extends keyof Mode
    * ```
    */
   fields: Exclude<keyof ModelAttributes<Model>, SlugField>[]
+  /**
+   * Skip null and undefined source values when generating a slug.
+   *
+   * @default false
+   */
+  skipNullFields?: boolean
 
   /**
    * The maximum length for the slug value. The characters after the
@@ -102,6 +108,11 @@ export type SlugifyConfig<Model extends LucidRow, SlugField extends keyof Model>
   Model,
   SlugField
 > & {
+  /**
+   * Limit dbIncrement collision checks to rows with the same values for
+   * these model attributes. By default, checks cover the entire table.
+   */
+  scopeFields?: Extract<keyof ModelAttributes<Model>, string>[]
   /**
    * Strategy to use for making the slugs unique. If you do not
    * want to make slugs unique, then you can ignore the strategy

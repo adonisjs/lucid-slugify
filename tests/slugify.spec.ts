@@ -75,6 +75,33 @@ class Product extends BaseModel {
 }
 Product.useAdapter(new Adapter(db))
 
+class ScopedPost extends BaseModel {
+  static table = 'scoped_posts'
+
+  @column({ isPrimary: true, columnName: 'post_id' })
+  declare id: number
+
+  @column({ columnName: 'site_id' })
+  declare siteId: number | null
+
+  @column()
+  declare title: string
+
+  @column()
+  declare subtitle: string | null
+
+  @column()
+  @slugify({
+    strategy: 'dbIncrement',
+    allowUpdates: true,
+    fields: ['title', 'subtitle'],
+    scopeFields: ['siteId'],
+    skipNullFields: true,
+  })
+  declare slug: string
+}
+ScopedPost.useAdapter(new Adapter(db))
+
 test.group('Decorators | slugify | dbIncrement', (group) => {
   group.setup(async () => {
     await fs.mkdir('./')
@@ -95,6 +122,43 @@ test.group('Decorators | slugify | dbIncrement', (group) => {
     await post.save()
 
     assert.equal(post.slug, 'hello-world-6')
+  })
+
+  test('scope collisions by site and ignore missing source fields', async ({ assert, cleanup }) => {
+    const connection = db.connection()
+    await connection.schema.createTable('scoped_posts', (table) => {
+      table.increments('post_id')
+      table.integer('site_id').nullable()
+      table.string('title')
+      table.string('subtitle').nullable()
+      table.string('slug').notNullable()
+      table.unique(['site_id', 'slug'])
+    })
+    cleanup(() => connection.schema.dropTable('scoped_posts'))
+
+    const first = await ScopedPost.create({ siteId: 1, title: 'Hello World' })
+    const second = await ScopedPost.create({ siteId: 1, title: 'Hello World', subtitle: null })
+    const otherSite = await ScopedPost.create({ siteId: 2, title: 'Hello World' })
+    const noSite = await ScopedPost.create({ siteId: null, title: 'Hello World' })
+    const anotherWithoutSite = await ScopedPost.create({ siteId: null, title: 'Hello World' })
+
+    assert.equal(first.slug, 'hello-world')
+    assert.equal(second.slug, 'hello-world-1')
+    assert.equal(otherSite.slug, 'hello-world')
+    assert.equal(noSite.slug, 'hello-world')
+    assert.equal(anotherWithoutSite.slug, 'hello-world-1')
+
+    otherSite.title = 'hello world'
+    await otherSite.save()
+    assert.equal(otherSite.slug, 'hello-world')
+
+    otherSite.subtitle = 'Again'
+    await otherSite.save()
+    assert.equal(otherSite.slug, 'hello-world-again')
+
+    otherSite.subtitle = null
+    await otherSite.save()
+    assert.equal(otherSite.slug, 'hello-world')
   })
 
   test('update existing slug', async ({ assert }) => {
