@@ -161,6 +161,24 @@ declare slug: string
 
 The `slugify` decorator does not generate slugs when the value of one or more source fields is `undefined` or `null`.
 
+Set `skipNullFields: true` to build the slug from the remaining fields. If all source fields are missing, slug generation is still skipped.
+
+## Scoped slug uniqueness
+
+With `dbIncrement`, use `scopeFields` to limit collision checks to rows with matching scope values. Use model attribute names, even if the database column names differ.
+
+```ts
+@slugify({
+  fields: ['title', 'subtitle'],
+  strategy: 'dbIncrement',
+  scopeFields: ['siteId'],
+  skipNullFields: true,
+})
+declare slug: string
+```
+
+Two sites can each have a post with the slug `hello-world`. A second post with that title within the same site receives `hello-world-1`. A null or undefined scope value matches rows where that scope column is null. Add a matching composite unique constraint to enforce the invariant in the database. Changing a scope field alone does not regenerate the slug unless it is also a source field and updates are enabled.
+
 ## Available options
 
 Following is the list of available options accepted by the `@slugify` decorator.

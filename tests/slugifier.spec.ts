@@ -103,6 +103,29 @@ test.group('Slugifier | makeSlug', () => {
     assert.isNull(slug)
   })
 
+  test('return null when all source values are missing even when skipping null fields', async ({
+    assert,
+  }) => {
+    class Post extends BaseModel {
+      declare seriesName: string | null
+      declare title: string
+      declare slug: string
+    }
+    Post.boot()
+    Post.$addColumn('seriesName', {})
+    Post.$addColumn('title', {})
+    Post.$addColumn('slug', {})
+
+    const post = new Post()
+    post.seriesName = null
+    const slugifier = new Slugifier(Post, 'slug', NOOP_STRATEGY, {
+      fields: ['seriesName', 'title'],
+      skipNullFields: true,
+    })
+
+    assert.isNull(await slugifier.makeSlug(post))
+  })
+
   test('cast non-string values to a string', async ({ assert }) => {
     class Post extends BaseModel {
       declare title: string

@@ -104,7 +104,7 @@ export class Slugifier<Model extends LucidModel, SlugField extends keyof Instanc
   /**
    * Returns the value to be used for creating a slug by concatenating
    * the values of the source fields. Null is returned when the value
-   * of one or more source fields is null or undefined.
+   * of one or more source fields is null or undefined and skipNullFields is disabled.
    */
   #createSlugValue(modelInstance: InstanceType<Model>): string | null {
     const slugValues: string[] = []
@@ -112,6 +112,9 @@ export class Slugifier<Model extends LucidModel, SlugField extends keyof Instanc
     for (let field of this.#config.fields) {
       const value = modelInstance[field as keyof InstanceType<Model>]
       if (value === null || value === undefined) {
+        if (this.#config.skipNullFields) {
+          continue
+        }
         debug('cannot create slug as "%s" property is set to %o', field, value)
         return null
       } else {

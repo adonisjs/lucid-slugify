@@ -7,7 +7,7 @@
  * file that was distributed with this source code.
  */
 
-import type { LucidModel, LucidRow } from '@adonisjs/lucid/types/model'
+import type { LucidModel, LucidRow, ModelQueryBuilderContract } from '@adonisjs/lucid/types/model'
 import type { QueryClientContract } from '@adonisjs/lucid/types/database'
 
 import debug from '../debug.js'
@@ -21,11 +21,11 @@ import type { SlugifyStrategyContract } from '../types.js'
  * another slug with the value will become "hello-world-1" and so on.
  */
 export class DbIncrementStrategy implements SlugifyStrategyContract {
-  #config: { separator: string }
+  #config: { separator: string; scopeFields?: string[] }
 
   maxLengthBuffer: number = 3
 
-  constructor(config: { separator?: string }) {
+  constructor(config: { separator?: string; scopeFields?: string[] }) {
     this.#config = { separator: '-', ...config }
   }
 
@@ -67,16 +67,17 @@ export class DbIncrementStrategy implements SlugifyStrategyContract {
    * Makes the unique slug for the SQLite database
    */
   async #getSlugForSqlite(
-    model: LucidModel,
-    client: QueryClientContract,
+    query: ModelQueryBuilderContract<LucidModel, LucidModel>,
     columnName: string,
     slugValue: string
   ): Promise<string> {
-    const result = await client
-      .modelQuery(model)
+    const result = await query
       .select(columnName)
-      .whereRaw('lower(??) = ?', [columnName, slugValue])
-      .orWhereRaw('lower(??) like ?', [columnName, `${slugValue}${this.#config.separator}%`])
+      .where((matches) => {
+        matches
+          .whereRaw('lower(??) = ?', [columnName, slugValue])
+          .orWhereRaw('lower(??) like ?', [columnName, `${slugValue}${this.#config.separator}%`])
+      })
       .pojo<Record<string, string>>()
       .exec()
 
@@ -94,16 +95,20 @@ export class DbIncrementStrategy implements SlugifyStrategyContract {
    * Returns a unique slug for MYSQL >= 8.0 (aka 5.7)
    */
   async #getSlugForOldMysql(
-    model: LucidModel,
-    client: QueryClientContract,
+    query: ModelQueryBuilderContract<LucidModel, LucidModel>,
     columnName: string,
     slugValue: string
   ) {
-    const result = await client
-      .modelQuery(model)
+    const result = await query
       .select(columnName)
-      .where(columnName, slugValue)
-      .orWhereRaw(`?? REGEXP ?`, [columnName, `^${slugValue}(${this.#config.separator}[0-9]*)?$`])
+      .where((matches) => {
+        matches
+          .where(columnName, slugValue)
+          .orWhereRaw(`?? REGEXP ?`, [
+            columnName,
+            `^${slugValue}(${this.#config.separator}[0-9]*)?$`,
+          ])
+      })
       .pojo<Record<string, string>>()
       .exec()
 
@@ -120,13 +125,12 @@ export class DbIncrementStrategy implements SlugifyStrategyContract {
    * Returns a unique slug for MYSQL >= 8.0
    */
   async #getSlugForMysql(
-    model: LucidModel,
+    query: ModelQueryBuilderContract<LucidModel, LucidModel>,
     client: QueryClientContract,
     columnName: string,
     slugValue: string
   ) {
-    const result = await client
-      .modelQuery(model)
+    const result = await query
       .select(
         client.raw(
           `COALESCE(CAST(NULLIF(SUBSTRING(??, ?), '') AS UNSIGNED), 0) as lucid_slugify_counter`,
@@ -153,16 +157,17 @@ export class DbIncrementStrategy implements SlugifyStrategyContract {
    * Returns a unique slug for MSSQL.
    */
   async #getSlugForMssql(
-    model: LucidModel,
-    client: QueryClientContract,
+    query: ModelQueryBuilderContract<LucidModel, LucidModel>,
     columnName: string,
     slugValue: string
   ) {
-    const result = await client
-      .modelQuery(model)
+    const result = await query
       .select(columnName)
-      .where(columnName, slugValue)
-      .orWhere(columnName, 'like', `${slugValue}${this.#config.separator}%`)
+      .where((matches) => {
+        matches
+          .where(columnName, slugValue)
+          .orWhere(columnName, 'like', `${slugValue}${this.#config.separator}%`)
+      })
       .pojo<Record<string, string>>()
       .exec()
 
@@ -180,13 +185,12 @@ export class DbIncrementStrategy implements SlugifyStrategyContract {
    * assumed to be compatible with PostgreSQL.
    */
   async #getSlugForPg(
-    model: LucidModel,
+    query: ModelQueryBuilderContract<LucidModel, LucidModel>,
     client: QueryClientContract,
     columnName: string,
     slugValue: string
   ): Promise<string> {
-    const result = await client
-      .modelQuery(model)
+    const result = await query
       .select(
         client.raw(
           `COALESCE(NULLIF(SUBSTRING(?? FROM ?::INTEGER), '')::INTEGER, 0) as lucid_slugify_counter`,
@@ -230,6 +234,27 @@ export class DbIncrementStrategy implements SlugifyStrategyContract {
      * select query
      */
     const columnName = model.$columnsDefinitions.get(field)!.columnName
+    const query = client.modelQuery(model)
+
+    for (const scopeField of this.#config.scopeFields ?? []) {
+      const scopeColumn = model.$columnsDefinitions.get(scopeField)!.columnName
+      const scopeValue = modelInstance.$getAttribute(scopeField)
+      if (scopeValue === null || scopeValue === undefined) {
+        query.whereNull(scopeColumn)
+      } else {
+        query.where(scopeColumn, scopeValue)
+      }
+    }
+
+    const originalPrimaryKey = modelInstance.$original[model.primaryKey]
+    if (
+      modelInstance.$isPersisted &&
+      originalPrimaryKey !== null &&
+      originalPrimaryKey !== undefined
+    ) {
+      const primaryKey = model.$columnsDefinitions.get(model.primaryKey)!.columnName
+      query.whereNot(primaryKey, originalPrimaryKey)
+    }
 
     /**
      * Retreive dialect info to decide which query to issue for
@@ -242,16 +267,16 @@ export class DbIncrementStrategy implements SlugifyStrategyContract {
     switch (dialectName) {
       case 'postgres':
       case 'redshift':
-        return this.#getSlugForPg(model, client, columnName, slug)
+        return this.#getSlugForPg(query, client, columnName, slug)
       case 'sqlite3':
       case 'better-sqlite3':
-        return this.#getSlugForSqlite(model, client, columnName, slug)
+        return this.#getSlugForSqlite(query, columnName, slug)
       case 'mysql':
         return dialectVersion < 8
-          ? this.#getSlugForOldMysql(model, client, columnName, slug)
-          : this.#getSlugForMysql(model, client, columnName, slug)
+          ? this.#getSlugForOldMysql(query, columnName, slug)
+          : this.#getSlugForMysql(query, client, columnName, slug)
       case 'mssql':
-        return this.#getSlugForMssql(model, client, columnName, slug)
+        return this.#getSlugForMssql(query, columnName, slug)
       default:
         throw new E_UNSUPPORTED_DB_DIALECT([dialectName])
     }
